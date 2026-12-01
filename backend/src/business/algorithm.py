@@ -5,11 +5,28 @@ from .trials import build_trials
 
 
 def analyze(rows, parameter):
+    """完整流程：整批重采样稳定性选择 + 预算内选通道 + 独立盲测。"""
     train, blind = build_trials(rows)
     frequency, magnitude = stability_scores(train)
     proposal = candidate_ports(parameter, frequency, magnitude)
     report = holdout_backtest(train, blind, proposal)
     plan = build_recipe(proposal, frequency, report)
+    return _package(plan, proposal, frequency)
+
+
+def revalidate(rows, fixed_channels):
+    """盲测批挠度更正后的重验：沿用建模版本确定的通道组合，不重新选通道。"""
+    train, blind = build_trials(rows)
+    frequency, _ = stability_scores(train)
+    proposal = list(fixed_channels)
+    if not proposal or any(not isinstance(index, int) or not 0 <= index < len(frequency) for index in proposal):
+        raise ValueError("原模型版本的通道组合无效，无法重验，请按建模批更正重新选通道。")
+    report = holdout_backtest(train, blind, proposal)
+    plan = build_recipe(proposal, frequency, report)
+    return _package(plan, proposal, frequency)
+
+
+def _package(plan, proposal, frequency):
     evidence = plan["metrics_mm"]
     return {
         "summary": f"RIG-04 {plan['recipe']}，候选通道 {len(proposal)} 个，每支可节省 {plan['savings_seconds']} 秒。",

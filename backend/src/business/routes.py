@@ -2,8 +2,10 @@ from fastapi import APIRouter, HTTPException
 
 from src.config.settings import Session
 from src.constants.workflow import Decision, Stage
+from src.models.run import Run
 from src.services.reviews import lookup
 from src.services.runs import require
+from sqlalchemy import select
 
 router = APIRouter()
 
@@ -28,7 +30,24 @@ def read_recipe(run_id: str):
             release = "签发未覆盖全通道"
         else:
             release = "签发完整"
+        # 挠度更正版本链状态（旧结论保留回读，但暂停或取代后不能再签发）
+        superseded = not run.is_current
+        pending_current = db.scalar(
+            select(Run.id).where(
+                Run.lineage_id == run.lineage_id,
+                Run.is_current.is_(True),
+                Run.status.in_([Stage.QUEUED.value, Stage.RUNNING.value, Stage.FAILED.value]),
+            )
+        )
+        if superseded:
+            release = "已被更正新版本取代"
+        elif pending_current is not None and review is None:
+            release = "更正重验中，暂停签发"
+        elif pending_current is not None:
+            release = f"{release}（更正重验中，暂停再签发）"
         return {
             "run_id": run.id, "release": release, "budget_seconds": run.parameter,
+            "lineage_id": run.lineage_id, "lineage_version": run.lineage_version,
+            "is_current": run.is_current, "mode": run.mode,
             **plan, "reviewed_channels": reviewed,
         }

@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from src.business.profile import PROFILE
 from src.config.settings import Session, redis
+from src.models.base import new_id
 from src.models.run import Run
 from src.schemas.resources import run_view
 from src.services import datasets
@@ -33,7 +34,9 @@ def submit(body, actor):
         raise HTTPException(422, f"「{control['label']}」超出允许范围。")
     with Session.begin() as db:
         datasets.require(db, body.dataset_id)
-        run = Run(dataset_id=body.dataset_id, label=body.label, parameter=body.parameter, actor=actor)
+        run_id = new_id()
+        run = Run(id=run_id, dataset_id=body.dataset_id, label=body.label, parameter=body.parameter,
+                  actor=actor, lineage_id=run_id)  # 原始计算单自成版本链起点
         db.add(run)
         db.flush()
         record(db, actor, "run_queued", run.id)

@@ -18,12 +18,26 @@ def dataset_view(dataset, include_rows=False):
 def run_view(run, include_result=False):
     item = {
         "id": run.id, "dataset_id": run.dataset_id, "label": run.label, "parameter": run.parameter,
-        "status": run.status, "error": run.error, "actor": run.actor,
+        "status": run.status, "error": run.error, "actor": run.actor, "attempts": run.attempts,
+        "mode": run.mode, "fixed_channels": run.fixed_channels,
+        "lineage_id": run.lineage_id, "lineage_version": run.lineage_version,
+        "is_current": run.is_current,
         "created_at": utc(run.created_at), "started_at": utc(run.started_at),
         "finished_at": utc(run.finished_at),
     }
     if include_result:
         item["result"] = run.result
+    return item
+
+
+def correction_view(correction, outcome=None):
+    item = {
+        "id": correction.id, "run_id": correction.run_id, "dataset_id": correction.dataset_id,
+        "new_run_id": correction.new_run_id, "scope": correction.scope, "items": correction.items,
+        "note": correction.note, "actor": correction.actor, "accepted_at": utc(correction.accepted_at),
+    }
+    if outcome is not None:
+        item["outcome"] = outcome
     return item
 
 

@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from src.config.settings import Session
 from src.constants.workflow import Decision, Stage
 from src.models.review import Review
+from src.models.run import Run
 from src.schemas.resources import review_view
 from src.services import runs
 from src.services.audit import record
@@ -22,6 +23,19 @@ def list_reviews():
 def sign(run_id, body, reviewer):
     with Session.begin() as db:
         run = runs.require(db, run_id)
+        # 规则 4/6：更正受理后版本链暂停签发，只有当前最新版本可签
+        if not run.is_current:
+            raise HTTPException(409, "该计算单已被挠度更正后的新版本取代，旧结论仅可回读，不能再签发。")
+        # 规则 7：最新版本重验未结束（排队、运行或失败）前不恢复签发
+        pending = db.scalar(
+            select(Run.id).where(
+                Run.lineage_id == run.lineage_id,
+                Run.is_current.is_(True),
+                Run.status.in_([Stage.QUEUED.value, Stage.RUNNING.value, Stage.FAILED.value]),
+            )
+        )
+        if pending is not None:
+            raise HTTPException(409, "挠度更正重验尚未通过现行误差线，本版本链暂停签发。")
         if run.status != Stage.SUCCEEDED.value:
             raise HTTPException(409, "计算成功后才能签审。")
         if lookup(db, run_id) is not None:

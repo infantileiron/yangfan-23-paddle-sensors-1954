@@ -20,7 +20,20 @@
 | 通道精简复核 | `POST /api/runs` 提交异步计算，`GET /api/runs/{id}` 读取状态、结果和指标 |
 | 采集通道决策 | `GET /api/domain/rig-refit/{run_id}` 提供下游结构化数据，`GET /api/runs/{id}/csv` 导出明细 |
 | 台架换线单 | `POST /api/runs/{id}/review` 复核签发，`GET /api/runs/{id}/handoff.csv` 导出已签发项目 |
-| 审计 | `GET /api/audit` 读取导入、计算、签发、退回记录 |
+| 激光挠度更正 | `POST /api/corrections` 按测次号补交挠度更正，`GET /api/corrections` 查询受理记录 |
+| 审计 | `GET /api/audit` 读取导入、计算、签发、退回、更正记录 |
+
+## 激光尺复标后的挠度更正
+
+激光尺复标后，台架员按测次号向原计算单补交挠度更正，系统按版本链管理重验：
+
+1. **整份退回**：更正锚定 `run_id` 所属数据批；任一测次号不属于原批，整份更正 422 退回，不落地、不产生计算单。
+2. **按影响范围选重验路径**：更正只涉及盲测批时，沿用对应建模版本确定的候选通道组合（`mode=revalidation`），用新数据重新做 Ridge 盲测，不重新选通道；更正涉及建模批时，重新执行稳定性选择、通道枚举与完整拟合（`mode=full`）。
+3. **旧结论回读**：每次受理生成更正后的数据版本和新版本计算单（同一 `lineage_id` 下 `lineage_version` 递增），旧计算单、旧复核签发与交接 CSV 全部保留可读。
+4. **暂停签发**：更正受理起，该版本链上的计算单暂停签发，其他版本链照常；接口返回「更正重验中，暂停签发」。
+5. **并发受理**：重算未完成也能继续收更正，每份受理都挂一个新版本；结果乱序返回时只认 `is_current=true` 的最新一版，旧版本永久不可再签发。
+6. **恢复签发**：最新版本重验成功并通过现行误差线（越线则出「维持全采」单，仍属成功终态）后恢复签审；最新版本停在失败态时整条链保持暂停。
+7. **重试幂等**：同一份更正（相同测次号与挠度值的哈希）重复提交不新增计算单；若既有重验单已失败，重试会把原单重新入队（`outcome=requeued`），成功重试返回 `existing`。
 
 ## 模型与输入
 
@@ -72,6 +85,15 @@ curl -fsS http://127.0.0.1:19502/api/auth/login \
 
 携带返回的 `token`，以 `Authorization: Bearer <token>` 访问业务接口。
 
+补交激光挠度更正（`laser_flex` 量程 0–40 mm，测次号须全部属于该计算单原批）：
+
+```bash
+curl -fsS http://127.0.0.1:19502/api/corrections \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"run_id":"<原计算单 id>","items":[{"sample_id":"LW-13-01","laser_flex":12.34}],
+       "note":"激光尺复标后补交挠度更正"}'
+```
+
 ## 演示班次
 
 种子数据 `栎湾_RIG04_160N_换线评估_2026-11-29.csv` 的文件可从数据版本接口导出。
@@ -87,6 +109,7 @@ curl -fsS http://127.0.0.1:19502/api/auth/login \
 
 - 在容器内重播 seed，执行 `docker compose exec -T backend python -m scripts.seed_demo`。同内容只登记一次。
 - 本地开发可安装 `backend/requirements.txt`，进入 `backend/` 后为 API 与 worker 设置相同的数据库和 Redis 连接，再分别运行 `uvicorn src.main:app` 和 `python -m src.worker`。
+- 测试位于 `backend/tests/`，在 `backend/` 下执行 `python -m pytest`；测试使用临时 SQLite 与桩 Redis，不依赖外部服务，覆盖更正受理、版本链、暂停/恢复签发、幂等重试与旧单回读。
 - `backend/src/business` 存放数据生成、核心算法和业务交接，`models/routes/services` 管理存储、认证、任务和复核，`scripts/seed_demo.py` 与 `migrations` 负责初始化。
 - `BACKEND_PORT`、`DB_PORT` 控制本机端口，`SEED_DEMO` 控制启动演示数据，`DB_PASSWORD` 和 `JWT_SECRET` 配置连接与签名。部署时使用独立签名密钥及数据库密码，并关闭演示数据。
 - `Role`、`Stage`、`Decision` 位于 `src/constants/workflow.py`，用于 JWT、运行响应和复核接口。
